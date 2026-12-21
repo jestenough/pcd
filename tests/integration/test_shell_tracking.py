@@ -61,16 +61,20 @@ def test_powershell_tracking_runs_only_for_changed_successful_cwd(
         encoding="utf-8",
     )
     integration = tmp_path / "integration.ps1"
-    integration.write_text(
-        driver_for(shell).render() + optional_features(shell, track_cd=True),
-        encoding="utf-8",
-    )
+    driver_for(shell).install(integration)
     script = tmp_path / "test.ps1"
     script.write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        "Set-StrictMode -Version Latest\n"
+        "$env:PCD_TRACK_CD = '1'\n"
         ". '" + str(integration).replace("'", "''") + "'\n"
         "prompt | Out-Null\nprompt | Out-Null\n"
         "Set-Location -LiteralPath $env:PCD_INTERMEDIATE_TARGET\n"
+        "$global:LASTEXITCODE = 17\n"
         "Set-Location -LiteralPath $env:PCD_TEST_TARGET\n"
+        "if ($global:LASTEXITCODE -ne 17) { throw 'lost exit code' }\n"
+        "Set-StrictMode -Off\n"
+        "$ErrorActionPreference = 'Continue'\n"
         "prompt | Out-Null\nprompt | Out-Null\n"
         "pcd fail\nWrite-Output ('failed=' + $LASTEXITCODE)\n"
         "pcd broken -ErrorAction SilentlyContinue\n"
@@ -169,12 +173,18 @@ def test_posix_tracking_avoids_duplicate_visits(tmp_path: Path, shell: Shell) ->
         encoding="utf-8",
     )
     stub.chmod(0o755)
-    script = driver_for(shell).render() + optional_features(shell, track_cd=True)
+    profile = tmp_path / "profile"
+    driver_for(shell).install(profile)
+    script = 'source "$PCD_PROFILE"; source "$PCD_PROFILE"'
+    if shell is not Shell.FISH:
+        script = "set -u; " + script
     script += '\n_pcd_record_visit; cd "$PCD_TEST_TARGET"; _pcd_record_visit; '
     script += "_pcd_record_visit; pcd fail; pcd jump; _pcd_record_visit\n"
     log = tmp_path / "visits.txt"
     environment = os.environ.copy()
     environment["PATH"] = str(tmp_path) + os.pathsep + environment["PATH"]
+    environment["PCD_TRACK_CD"] = "YeS"
+    environment["PCD_PROFILE"] = profile.as_posix()
     environment["PCD_TEST_TARGET"] = target.as_posix()
     environment["PCD_VISIT_LOG"] = log.as_posix()
     result = subprocess.run(
@@ -260,6 +270,10 @@ try {
     pcd session-target
     if ($PWD.Path -ne $env:EXPECTED_TARGET) { throw 'first jump failed' }
     $first = $global:__pcdWorker
+"""
+        + driver_for(Shell.PWSH).render()
+        + """
+    if ($global:__pcdWorker -ne $first) { throw 'profile reload lost worker' }
     $first.Kill($true)
     $first.WaitForExit()
     Set-Location -LiteralPath $start

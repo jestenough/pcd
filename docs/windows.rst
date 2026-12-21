@@ -94,6 +94,11 @@ to review and approve the package. Do not disable application control as an
 automatic installation step. Changing the profile only handles the startup
 error; pcd remains unavailable until Windows permits it to run.
 
+Current managed PowerShell profiles load the wrapper and completion code
+without starting ``pcd.exe``. A blocked executable will be reported when you
+use pcd. Once it is approved, rerun ``pcd shell install powershell`` or
+``pcd shell install pwsh`` to replace an older managed startup command.
+
 If ``pcd.exe`` is already blocked, you can edit the profile without running pcd.
 Replace the old startup line with the `guarded PowerShell block
 <shells.rst#powershell>`_ to report the failure and continue loading the profile.

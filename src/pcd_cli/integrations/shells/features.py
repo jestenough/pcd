@@ -102,20 +102,22 @@ def recorder(shell: Shell) -> str:
                     }
                 }
             }
-            if (-not (Get-Variable __pcdWorker -Scope Global -ErrorAction SilentlyContinue)) {
+            # Preserve a running worker on profile reload without autoloading Get-Variable.
+            if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage' -or
+                -not $ExecutionContext.SessionState.PSVariable.Get('global:__pcdWorker')) {
                 $global:__pcdWorker = $null
             }
             function global:__pcdRecordVisit {
-                $previousCode = $global:LASTEXITCODE
                 if ($PWD.Provider.Name -eq 'FileSystem' -and
                     $global:__pcdLastDirectory -cne $PWD.Path) {
                     $global:__pcdLastDirectory = $PWD.Path
+                    # A fresh shell may not have run a native command yet.
+                    $previousCode = Get-Variable LASTEXITCODE -Scope Global -ValueOnly -ErrorAction Ignore
                     try {
                         $exe = $global:__pcdVisitExecutable
                         if (-not $exe) { $exe = __pcdExecutablePath }
                         $op = if ($global:__pcdTrackCd) { 'track' } else { 'project' }
                         if ($global:__pcdWorker -and (__pcdWorkerRequest $exe $op $PWD.ProviderPath)) {
-                            $global:LASTEXITCODE = $previousCode
                             return
                         }
                         if ($global:__pcdTrackCd) {
@@ -125,9 +127,10 @@ def recorder(shell: Shell) -> str:
                         }
                     } catch {
                         Write-Warning ('pcd: could not record directory visit: ' + $_.Exception.Message)
+                    } finally {
+                        $global:LASTEXITCODE = $previousCode
                     }
                 }
-                $global:LASTEXITCODE = $previousCode
             }
             """)
     return ""
@@ -149,7 +152,7 @@ def _posix_features(shell: Shell, *, track_cd: bool) -> str:
         result += "_pcd_track_cd=1\n"
         if shell is Shell.ZSH:
             result += dedent("""\
-                if (( ! ${chpwd_functions[(Ie)_pcd_record_visit]} )); then
+                if (( ! ${chpwd_functions[(Ie)_pcd_record_visit]:-0} )); then
                     chpwd_functions+=(_pcd_record_visit)
                 fi
                 """)
@@ -163,7 +166,7 @@ def _posix_features(shell: Shell, *, track_cd: bool) -> str:
                         return 0
                     }
                 fi
-                if declare -p PROMPT_COMMAND 2>/dev/null | command grep -q 'declare -a'; then
+                if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == "declare -a "* ]]; then
                     if [[ " ${PROMPT_COMMAND[*]} " != *" _pcd_record_visit "* ]]; then
                         PROMPT_COMMAND+=(_pcd_record_visit)
                     fi

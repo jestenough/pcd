@@ -218,8 +218,9 @@ SHELL INTEGRATION
     policy. See docs/windows.rst for PSSecurityException / UnauthorizedAccess and
     docs/troubleshooting.rst for other startup problems on Windows, Linux, and macOS.
 
-    PowerShell managed startup blocks catch executable launch failures, warn, and
-    let the rest of the profile load. Failed initialization output is not evaluated.
+    Managed Bash, Zsh, Fish and PowerShell startup blocks define the wrapper and
+    Tab completion without starting pcd. Rerun shell install after an upgrade.
+    PowerShell warns about executable launch failures when pcd is invoked.
     App Control blocking pcd.exe is separate from Execution Policy blocking a .ps1
     profile; changing Execution Policy does not resolve an executable block.
     Existing managed blocks are updated by shell install; manual profiles must be

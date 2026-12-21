@@ -268,6 +268,82 @@ def test_installed_shell_integration_runs_and_uninstalls(tmp_path: Path, shell: 
 
 
 @pytest.mark.parametrize("shell", ["bash", "zsh", "fish"])
+def test_installed_profile_starts_pcd_only_on_completion(tmp_path: Path, shell: str) -> None:
+    executable = shutil.which(shell)
+    if executable is None:
+        pytest.skip(f"{shell} is not installed")
+    env = _environment(tmp_path)
+    env.pop("_PCD_COMPLETE", None)
+    env.pop("ZDOTDIR", None)
+    real = _pcd_executable()
+    target = tmp_path / "sample"
+    target.mkdir()
+    subprocess.run([real, "add", str(target)], env=env, check=True)
+    subprocess.run([real, "shell", "install", shell], env=env, check=True)
+
+    calls = tmp_path / "calls"
+    shim = tmp_path / "pcd"
+    shim.write_text(
+        '#!/bin/sh\necho "${_PCD_COMPLETE:-cli}" >> "$CALLS"\nexec "$REAL" "$@"\n',
+        encoding="utf-8",
+    )
+    shim.chmod(0o700)
+    env.update(PATH=f"{tmp_path}:{env['PATH']}", REAL=str(real), CALLS=str(calls))
+    # Exercise the registered completer without an interactive terminal. Zsh's
+    # display widgets require ZLE, so capture the candidates passed to them.
+    commands = {
+        "bash": """
+            set -eu
+            source ~/.bashrc
+            source ~/.bashrc
+            [[ ! -e $CALLS ]]
+            if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
+                exit 44
+            fi
+            complete -p pcd
+            COMP_WORDS=(pcd sam)
+            COMP_CWORD=1
+            _pcd_completion pcd
+            echo "${COMPREPLY[@]}"
+        """,
+        "zsh": """
+            autoload -Uz compinit
+            compinit
+            set -eu
+            source ~/.zshrc
+            source ~/.zshrc
+            [[ ! -e $CALLS ]]
+            words=(pcd sam)
+            CURRENT=2
+            compadd() { print -l -- "$completions[@]"; }
+            _describe() { print -l -- "$completions_with_descriptions[@]"; }
+            ${_comps[pcd]}
+        """,
+        "fish": """
+            source "$XDG_CONFIG_HOME/fish/config.fish"
+            source "$XDG_CONFIG_HOME/fish/config.fish"
+            test ! -e "$CALLS"; or exit 1
+            complete -C "pcd sam"
+        """,
+    }
+    result = subprocess.run(
+        [executable, "-c", commands[shell]],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    if shell == "bash" and result.returncode == 44:
+        assert not calls.exists()
+        pytest.skip("Bash completion requires 4.4 or newer")
+    assert result.returncode == 0, result.stderr
+    assert not result.stderr
+    assert "sample" in result.stdout
+    assert calls.read_text().splitlines() == [f"{shell}_complete"]
+
+
+@pytest.mark.parametrize("shell", ["bash", "zsh", "fish"])
 def test_shell_wrapper_discovers_exact_miss_and_preserves_cwd_on_failure(
     tmp_path: Path, shell: str
 ) -> None:

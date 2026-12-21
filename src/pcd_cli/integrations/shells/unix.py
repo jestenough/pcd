@@ -3,7 +3,7 @@
 import os
 import shlex
 from pathlib import Path
-from textwrap import dedent
+from textwrap import dedent, indent
 from typing import Literal
 
 from pcd_cli.integrations.shells.base import StartupDriver
@@ -14,7 +14,7 @@ from pcd_cli.integrations.shells.common import (
     SHELL_MODE_ENV,
     SHELL_WRAPPER_ENV,
 )
-from pcd_cli.integrations.shells.features import recorder
+from pcd_cli.integrations.shells.features import optional_features, recorder
 
 
 class UnixDriver(StartupDriver):
@@ -39,33 +39,65 @@ class UnixDriver(StartupDriver):
         return f"source {shlex.quote(str(path))}"
 
     def startup_command(self) -> str:
+        # The profile can set PCD_TRACK_CD before the managed block on each launch.
+        wrapper = self.render()
+        tracking = indent(optional_features(self.shell, track_cd=True), "    ")
         if self.shell is Shell.FISH:
-            return f"command pcd shell init {self.shell.value} | source"
-
-        if self.shell in (Shell.BASH, Shell.ZSH):
-            return f'eval "$(command pcd shell init {self.shell.value})"'
-
-        raise ValueError(f"Unsupported Unix shell: {self.shell}")
+            return (
+                wrapper
+                + """if string match -rqi '^\\s*(1|true|t|yes|y|on)\\s*$' -- "$PCD_TRACK_CD"\n"""
+                + tracking
+                + "end"
+            )
+        return (
+            wrapper
+            + 'case "${PCD_TRACK_CD:-}" in\n'
+            + "1|[Tt]|[Tt][Rr][Uu][Ee]|[Yy]|[Yy][Ee][Ss]|[Oo][Nn])\n"
+            + tracking
+            + "    ;;\nesac"
+        )
 
     def render(self) -> str:
+        from click import Command
+        from click.shell_completion import BashComplete, FishComplete, ShellComplete, ZshComplete
+
+        cli = Command("pcd")
         if self.shell is Shell.FISH:
-            return recorder(self.shell) + _fish()
+            fish = FishComplete(cli, {}, "pcd", "_PCD_COMPLETE")
+            # Fish appends a completion on every registration, even for the same function.
+            return (
+                recorder(self.shell)
+                + _fish()
+                + f"if not functions -q {fish.func_name}\n"
+                + indent(fish.source(), "    ")
+                + "end\n"
+            )
 
         if self.shell is Shell.BASH:
-            return recorder(self.shell) + worker_functions() + _posix("bash_source")
+            # BashComplete.source() probes bash on PATH. Only the shell loading
+            # this profile matters, especially on macOS and in Git Bash.
+            completion = ShellComplete.source(BashComplete(cli, {}, "pcd", "_PCD_COMPLETE"))
+            guard = (
+                "if (( BASH_VERSINFO[0] > 4 || "
+                "(BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then"
+            )
+            wrapper = worker_functions() + _posix("bash")
+        elif self.shell is Shell.ZSH:
+            completion = ZshComplete(cli, {}, "pcd", "_PCD_COMPLETE").source()
+            guard = "if (( $+functions[compdef] )); then"
+            wrapper = _posix("zsh")
+        else:
+            raise ValueError(f"Unsupported Unix shell: {self.shell}")
 
-        if self.shell is Shell.ZSH:
-            return recorder(self.shell) + _posix("zsh_source")
-
-        raise ValueError(f"Unsupported Unix shell: {self.shell}")
+        return recorder(self.shell) + wrapper + guard + "\n" + indent(completion, "    ") + "fi\n"
 
 
-def _posix(completion: Literal["bash_source", "zsh_source"]) -> str:
-    fast_jump = '_pcd_fast_jump "$@" && return 0' if completion == "bash_source" else ""
-    wrapper = dedent(
+def _posix(shell: Literal["bash", "zsh"]) -> str:
+    fast_jump = '_pcd_fast_jump "$@" && return 0' if shell == "bash" else ""
+    return dedent(
         f"""\
         pcd() {{
-            local -x {SHELL_WRAPPER_ENV}={completion.removesuffix("_source")}
+            local -x {SHELL_WRAPPER_ENV}={shell}
             if [ -n "${{_PCD_COMPLETE:-}}" ]; then
                 command pcd "$@"
                 return $?
@@ -93,14 +125,6 @@ def _posix(completion: Literal["bash_source", "zsh_source"]) -> str:
 
         """
     )
-    setup = f'eval "$(_PCD_COMPLETE={completion} command pcd)"'
-    if completion == "bash_source":
-        return wrapper + (
-            "if (( BASH_VERSINFO[0] > 4 || "
-            "(BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then\n"
-            f"    {setup}\nfi\n"
-        )
-    return wrapper + setup + "\n"
 
 
 def _fish() -> str:
@@ -129,6 +153,5 @@ def _fish() -> str:
             return $code
         end
 
-        command env _PCD_COMPLETE=fish_source pcd | source
         """
     )

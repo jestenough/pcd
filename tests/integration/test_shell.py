@@ -48,7 +48,7 @@ def test_bash_native(runner: CliRunner) -> None:
 
     assert result.exit_code == 0
     assert "pcd()" in result.output
-    assert "bash_source" in result.output
+    assert "_PCD_COMPLETE=bash_complete" in result.output
     assert "local -x PCD_WRAPPER=bash" in result.output
     assert "builtin cd" in result.output
     assert "-eq 10" in result.output
@@ -59,7 +59,7 @@ def test_zsh_native(runner: CliRunner) -> None:
     result = runner.invoke(cli, ["shell", "init", "zsh"])
 
     assert result.exit_code == 0
-    assert "zsh_source" in result.output
+    assert "_PCD_COMPLETE=zsh_complete" in result.output
     assert "local -x PCD_WRAPPER=zsh" in result.output
 
 
@@ -68,9 +68,9 @@ def test_fish_native(runner: CliRunner) -> None:
 
     assert result.exit_code == 0
     assert "function pcd" in result.output
-    assert "fish_source" in result.output
+    assert "_PCD_COMPLETE=fish_complete" in result.output
     assert "command env PCD_WRAPPER=fish PCD_SHELL=1 pcd $argv" in result.output
-    assert "command env _PCD_COMPLETE=fish_source pcd | source" in result.output
+    assert "complete --no-files --command pcd" in result.output
     assert "printf '%s\\n' $output" in result.output
     assert "env PCD_WRAPPER=fish command pcd" not in result.output
 
@@ -80,7 +80,8 @@ def test_powershell_native(runner: CliRunner) -> None:
 
     assert result.exit_code == 0
     assert "function pcd" in result.output
-    assert "powershell_source" in result.output
+    assert "Register-ArgumentCompleter" in result.output
+    assert "powershell_source" not in result.output
     assert "$env:PCD_WRAPPER = 'powershell'" in result.output
     assert "$env:PCD_SHELL = '1'" in result.output
     assert "Set-Location -LiteralPath" in result.output
@@ -93,7 +94,8 @@ def test_pwsh_native(runner: CliRunner) -> None:
     assert result.exit_code == 0
     assert "function pcd" in result.output
     assert "$env:PCD_WRAPPER = 'pwsh'" in result.output
-    assert "powershell_source" in result.output
+    assert "Register-ArgumentCompleter" in result.output
+    assert "powershell_source" not in result.output
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows CMD integration test")
@@ -121,7 +123,7 @@ def test_shell_init_can_render_as_standalone_command(runner: CliRunner) -> None:
     result = runner.invoke(init_shell, ["bash"])
 
     assert result.exit_code == 0
-    assert "bash_source" in result.output
+    assert "_PCD_COMPLETE=bash_complete" in result.output
 
 
 def test_shell_mode_does_not_change_regular_cli_commands(
@@ -154,7 +156,10 @@ def test_shell_install_supports_each_shell(runner: CliRunner, shell: Shell) -> N
     assert result.exit_code == 0
     assert f"Installed {shell.value} integration" in result.output
     assert f"Reload the current shell with: {integration.reload_command()}" in result.output
-    assert f"pcd shell init {shell.value}" in integration.config_path.read_text(encoding="utf-8")
+    content = integration.config_path.read_text(encoding="utf-8")
+    assert driver_for(shell).render() in content
+    assert "pcd shell init" not in content
+    assert "_source" not in content
 
 
 def test_shell_install_supports_cmd(
@@ -464,7 +469,7 @@ def test_shell_install_detects_zsh_and_is_idempotent(
     assert "already installed" in repeated.output
     assert content.startswith("export EDITOR=vim\n")
     assert content.count("# >>> pcd shell integration >>>") == 1
-    assert 'eval "$(command pcd shell init zsh)"' in content
+    assert driver_for(Shell.ZSH).render() in content
 
 
 def test_shell_install_updates_only_managed_block(runner: CliRunner) -> None:
@@ -1105,7 +1110,7 @@ def test_install_preserves_symlinked_shell_config(
 
     assert result.exit_code == 0
     assert config.is_symlink()
-    assert "pcd shell init zsh" in target.read_text(encoding="utf-8")
+    assert driver_for(Shell.ZSH).render() in target.read_text(encoding="utf-8")
 
 
 def test_invalid_managed_block_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:

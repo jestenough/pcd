@@ -52,28 +52,34 @@ def test_powershell_bootstrap_handles_launch_failures(
         # A native launch failure uses the same ApplicationFailedException as App Control.
         (binary_dir / "pcd.exe").write_bytes(b"not a Windows executable")
     elif outcome != "missing":
-        code = (
-            "function pcd { Write-Output 'wrapper-ready' }"
-            if outcome == "success"
-            else "Write-Output 'partial-output-must-not-run'"
-        )
         (binary_dir / "pcd.cmd").write_text(
-            f"@echo off\necho {code}\nexit /b {0 if outcome == 'success' else 7}\n",
+            "@echo off\n"
+            'echo called>>"%PCD_CALLS%"\n'
+            'if "%_PCD_COMPLETE%"=="powershell_complete" (echo plain& echo sample& echo _& exit /b 0)\n'
+            "echo wrapper-ready\n"
+            f"exit /b {0 if outcome == 'success' else 7}\n",
             encoding="utf-8",
         )
     environment = os.environ.copy()
     path_key = next(key for key in environment if key.casefold() == "path")
     environment[path_key] = str(binary_dir)
-    # Exercise actual launch errors at the normal Continue error preference, with a stale exit code.
+    calls = tmp_path / "calls"
+    environment["PCD_CALLS"] = str(calls)
+    environment["PCD_TRACK_CD"] = "1" if outcome == "success" else "0"
+    environment.pop("_PCD_COMPLETE", None)
     script = (
         "$ErrorActionPreference = 'Continue'\n"
         "$global:LASTEXITCODE = 10\n"
         + PowerShellDriver(shell, Platform.WINDOWS).startup_command()
-        + '\nWrite-Output "exit=$global:LASTEXITCODE"\n'
+        + '\nWrite-Output "startup=$global:LASTEXITCODE tracking=$global:__pcdTrackCd"\n'
+        + "if (Test-Path $env:PCD_CALLS) { throw 'pcd started during profile load' }\n"
         + "Write-Output 'profile-continued'\n"
+        + "pcd --version\n"
+        + 'Write-Output "exit=$global:LASTEXITCODE"\n'
         + 'Write-Output "preference=$ErrorActionPreference"\n'
-        + "if (Get-Command pcd -CommandType Function -ErrorAction SilentlyContinue) { pcd }\n"
     )
+    if outcome == "success":
+        script += "(TabExpansion2 'pcd sam' 7).CompletionMatches.CompletionText\n"
 
     result = subprocess.run(
         [executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
@@ -91,19 +97,24 @@ def test_powershell_bootstrap_handles_launch_failures(
     assert "preference=Continue" in result.stdout
     assert not result.stderr
     if outcome == "success":
-        assert "wrapper-ready" in result.stdout
-        assert "exit=0" in result.stdout
-        assert "shell integration was not loaded" not in result.stdout
+        assert "startup=10 tracking=True" in result.stdout
+        assert "sample" in result.stdout
+        assert calls.read_text().splitlines() == ["called", "called"]
     else:
-        assert "shell integration was not loaded" in result.stdout
+        assert "startup=10 tracking=False" in result.stdout
+    if outcome in ("success", "exit_error"):
+        assert "wrapper-ready" in result.stdout
+        assert f"exit={0 if outcome == 'success' else 7}" in result.stdout
+        assert "could not launch" not in result.stdout
+    else:
+        assert "could not launch" in result.stdout
         assert "Windows App Control" in result.stdout
         assert "exit=1" in result.stdout
         assert "wrapper-ready" not in result.stdout
-        assert "partial-output-must-not-run" not in result.stdout
 
 
 def test_posix_bootstrap_does_not_suggest_windows_policy_changes() -> None:
     command = PowerShellDriver(Shell.PWSH, Platform.LINUX).startup_command()
 
-    assert "shell integration was not loaded" in command
+    assert "could not launch" in command
     assert "Windows App Control" not in command

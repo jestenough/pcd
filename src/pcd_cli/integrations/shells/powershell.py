@@ -2,7 +2,7 @@
 
 import os
 from pathlib import Path
-from textwrap import dedent
+from textwrap import dedent, indent
 
 from pcd_cli.environment import Platform
 from pcd_cli.integrations.shells.base import StartupDriver
@@ -12,7 +12,7 @@ from pcd_cli.integrations.shells.common import (
     SHELL_MODE_ENV,
     SHELL_WRAPPER_ENV,
 )
-from pcd_cli.integrations.shells.features import recorder
+from pcd_cli.integrations.shells.features import optional_features, recorder
 
 
 class PowerShellDriver(StartupDriver):
@@ -56,35 +56,15 @@ class PowerShellDriver(StartupDriver):
         return f". '{escaped}'"
 
     def startup_command(self) -> str:
-        warning = "pcd: shell integration was not loaded. "
-        if self.platform is Platform.WINDOWS:
-            warning += (
-                "If Windows App Control blocked pcd.exe, use an approved installation or "
-                "contact your administrator. Set-ExecutionPolicy does not unblock executables. "
-                "See docs/windows.rst (Application Control). "
-            )
-        return dedent(
-            f"""\
-            try {{
-                $__pcdInit = pcd shell init {self.shell.value}
-                if ($LASTEXITCODE -ne 0) {{
-                    throw "pcd shell init failed (exit code $LASTEXITCODE)."
-                }}
-                if ($__pcdInit) {{
-                    $__pcdInit | Out-String | Invoke-Expression
-                }}
-            }} catch {{
-                $global:LASTEXITCODE = 1
-                $__pcdFailure = $_.Exception
-                if ($__pcdFailure.InnerException) {{
-                    $__pcdFailure = $__pcdFailure.InnerException
-                }}
-                Write-Warning ("{warning}" + $__pcdFailure.Message)
-            }} finally {{
-                Remove-Variable __pcdInit, __pcdFailure -ErrorAction SilentlyContinue
-            }}
-            """
-        ).rstrip()
+        # Install the definitions once, but honor the profile's tracking setting
+        # on each startup, including before the first call to pcd.
+        tracking = optional_features(self.shell, track_cd=True)
+        return (
+            self.render()
+            + """if ("$env:PCD_TRACK_CD".Trim() -in '1', 'true', 't', 'yes', 'y', 'on') {\n"""
+            + indent(tracking, "    ")
+            + "}"
+        )
 
     def installation_issue(self) -> str | None:
         if self.platform is not Platform.WINDOWS:
@@ -95,10 +75,22 @@ class PowerShellDriver(StartupDriver):
         return installation_issue(self.shell)
 
     def render(self) -> str:
+        from click import Command
+        from click.shell_completion import PowerShellComplete
+
         from pcd_cli.entrypoint import _COMMANDS
 
+        completion = PowerShellComplete(Command("pcd"), {}, "pcd", "_PCD_COMPLETE").source()
+        warning = "pcd: could not launch pcd. "
+        if self.platform is Platform.WINDOWS:
+            warning += (
+                "If Windows App Control blocked pcd.exe, use an approved installation or "
+                "contact your administrator. Set-ExecutionPolicy does not unblock executables. "
+                "See docs/windows.rst (Application Control). "
+            )
+
         commands = ", ".join(f"'{name}'" for name in sorted(_COMMANDS))
-        return recorder(self.shell) + dedent(
+        wrapper = dedent(
             f"""\
         function pcd {{
             [CmdletBinding()]
@@ -159,26 +151,15 @@ class PowerShellDriver(StartupDriver):
                     Write-Output $output
                 }}
                 $global:LASTEXITCODE = $code
+            }} catch [System.Management.Automation.ApplicationFailedException],
+                    [System.Management.Automation.CommandNotFoundException] {{
+                $global:LASTEXITCODE = 1
+                Write-Warning ("{warning}" + $_.Exception.Message)
             }} finally {{
                 $env:{SHELL_WRAPPER_ENV} = $previousWrapper
             }}
         }}
 
-        $hadCompletionMode = Test-Path Env:_PCD_COMPLETE
-        $previousCompletionMode = $env:_PCD_COMPLETE
-        $env:_PCD_COMPLETE = 'powershell_source'
-        try {{
-            $pcdExecutable = __pcdExecutablePath
-            $completion = & $pcdExecutable
-            if ($completion) {{
-                $completion | Out-String | Invoke-Expression
-            }}
-        }} finally {{
-            if ($hadCompletionMode) {{
-                $env:_PCD_COMPLETE = $previousCompletionMode
-            }} else {{
-                Remove-Item Env:_PCD_COMPLETE -ErrorAction SilentlyContinue
-            }}
-        }}
         """
         )
+        return recorder(self.shell) + wrapper + completion

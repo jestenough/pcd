@@ -29,6 +29,9 @@ def install_shell(shell: str | None) -> None:
 
     On Windows, PowerShell execution policy is checked before editing the profile.
     pcd never changes the policy automatically.
+
+    Bash, Zsh, Fish and PowerShell startup files include the wrapper and
+    completion code. Rerun shell install after upgrading pcd.
     """
     platform = current_platform()
     selected = _select_shell(shell, platform, prompt=True)

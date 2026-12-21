@@ -21,14 +21,26 @@ unrelated settings; uninstall removes only integration managed by pcd.
 Use ``pcd shell status <shell>`` to inspect the configuration path selected by pcd.
 The reported configuration does not prove that the current session loaded it.
 
+For Bash, Zsh, Fish and PowerShell, the installer writes the function and Tab
+completion code directly into the managed block. Loading the block starts
+no pcd process. After upgrading pcd, rerun ``pcd shell install <shell>`` for
+each shell you use and open a new session. This also replaces older managed
+blocks that ran pcd at startup.
+
+Zsh needs ``compinit`` before the pcd block for Tab completion. If your framework
+already initializes completion, keep the block after that step. Otherwise
+add ``autoload -Uz compinit && compinit`` before the block. Navigation works
+without ``compinit``.
+
 On Windows, check the `Execution Policy and App Control notes <windows.rst>`_.
 Profile loading and executable launch restrictions are separate issues.
 
 Manual setup
 ------------
 
-Add the matching initialization code to your startup file. Manual configuration
-is left unchanged by the installer.
+The examples below run ``pcd shell init`` once per startup to get the current
+definitions. The installer leaves manual configuration unchanged. To switch
+to faster automatic setup, remove the manual line or block before installing.
 
 Bash and Git Bash
 ~~~~~~~~~~~~~~~~~
@@ -97,9 +109,7 @@ with ``pwsh`` for PowerShell 7+ (also usable on Linux/macOS)::
     }
 
 Launch failures produce a warning and allow the rest of the profile to load.
-Initialization code from an unsuccessful command is not evaluated. Automatic
-installation also writes a guarded block; rerun ``shell install`` after upgrading
-to update an existing managed block, once pcd is allowed to run.
+Initialization code from an unsuccessful command is not evaluated.
 
 Reload the current host's profile::
 

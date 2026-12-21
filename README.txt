@@ -29,6 +29,7 @@ INSTALL
     pcd shell install
 
 Restart your shell or run the reload command printed by the installer.
+After upgrading pcd, rerun pcd shell install to refresh the installed functions.
 Active shell integration is required to change the current shell's directory.
 
 Windows: Execution Policy can block your PowerShell profile, while App Control
