@@ -308,7 +308,8 @@ def test_installed_profile_starts_pcd_only_on_completion(tmp_path: Path, shell: 
         """,
         "zsh": """
             autoload -Uz compinit
-            compinit
+            # Ignore insecure completion directories without prompting on CI.
+            compinit -i || exit 1
             set -eu
             source ~/.zshrc
             source ~/.zshrc
