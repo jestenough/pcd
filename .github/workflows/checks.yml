@@ -106,13 +106,26 @@ jobs:
       - name: Install dependencies
         run: make install
 
-      - name: Install supported shells
+      - name: Install Linux shells
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --no-install-recommends --yes zsh fish
 
+      - name: Install macOS shells
+        if: runner.os == 'macOS'
+        run: |
+          brew install bash fish
+          echo "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix fish)/bin" >> "$GITHUB_PATH"
+
       - name: Require supported shells
-        if: runner.os == 'Linux'
-        run: make require-shells
+        run: |
+          make require-shells
+          bash --version
+          fish --version
+          bash -c '(( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) ))' || {
+            echo "Bash 4.4 or newer is required to test Tab completion" >&2
+            exit 1
+          }
 
       - name: Run tests
         run: make cov
